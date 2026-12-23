@@ -3,16 +3,21 @@ package com.lbj.railwaywarning
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.*
 
 class MainActivity : Activity() {
-    private val bg = Color.rgb(8, 16, 29)
-    private val panel = Color.rgb(18, 31, 49)
-    private val blue = Color.rgb(45, 145, 255)
+    private val bg = Color.rgb(7, 15, 27)
+    private val panel = Color.rgb(17, 30, 47)
+    private val panel2 = Color.rgb(23, 40, 61)
+    private val blue = Color.rgb(55, 155, 255)
+    private val muted = Color.rgb(157, 174, 194)
     private lateinit var body: LinearLayout
     private lateinit var nav: LinearLayout
+    private lateinit var status: TextView
+    private var currentPage = 0
     private val pages = listOf("预警", "历史", "地图", "连接", "设置")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,74 +27,255 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(18, 16, 18, 12)
+            setPadding(dp(18), dp(14), dp(18), dp(10))
         }
-        val brand = TextView(this).apply { text = "LBJ  铁路预警器"; textSize = 19f; setTextColor(Color.WHITE); setTypeface(null, 1) }
-        val status = TextView(this).apply { text = "  未连接  ·  -- dBm  ·  --%"; textSize = 12f; setTextColor(Color.LTGRAY); gravity = Gravity.RIGHT }
-        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f)); header.addView(status)
+        val brand = TextView(this).apply {
+            text = "LBJ  铁路预警器"; textSize = 19f; setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+        }
+        status = TextView(this).apply {
+            text = "-- dBm   ▰ --%"; textSize = 12f; setTextColor(muted); gravity = Gravity.RIGHT
+        }
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(status)
         root.addView(header)
-        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 8, 16, 8) }
-        root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(4, 8, 4, 12) }
+        val line = View(this).apply { setBackgroundColor(Color.rgb(35, 55, 78)) }
+        root.addView(line, LinearLayout.LayoutParams(-1, dp(1)))
+        val scroller = ScrollView(this).apply { fillViewport = true; isVerticalScrollBarEnabled = false }
+        body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(12), dp(15), dp(18))
+        }
+        scroller.addView(body)
+        root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+        nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(5), dp(6), dp(5), dp(8))
+            setBackgroundColor(Color.rgb(11, 22, 36))
+        }
         pages.forEachIndexed { i, name ->
-            val b = TextView(this).apply {
+            val item = TextView(this).apply {
                 text = name; gravity = Gravity.CENTER; textSize = 13f
-                setTextColor(if (i == 0) blue else Color.LTGRAY); setPadding(2, 12, 2, 12)
+                setPadding(dp(2), dp(10), dp(2), dp(10))
                 setOnClickListener { showPage(i) }
             }
-            nav.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+            nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
         root.addView(nav)
         setContentView(root)
         showPage(0)
     }
 
-    private fun addText(parent: LinearLayout, text: String, size: Float = 15f, color: Int = Color.WHITE, bold: Boolean = false) {
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun text(parent: LinearLayout, value: String, size: Float = 14f,
+                     color: Int = Color.WHITE, bold: Boolean = false, pad: Int = 8) {
         parent.addView(TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color); if (bold) setTypeface(null, 1)
-            setPadding(12, 9, 12, 9)
+            text = value; textSize = size; setTextColor(color)
+            if (bold) setTypeface(null, Typeface.BOLD)
+            setPadding(dp(pad), dp(6), dp(pad), dp(6))
         })
     }
 
-    private fun card(title: String, lines: List<String>) {
+    private fun heading(value: String) {
+        text(body, value, 19f, Color.WHITE, true, 2)
+    }
+
+    private fun card(title: String, content: LinearLayout.() -> Unit) {
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(panel); setPadding(6, 6, 6, 6)
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), dp(7), dp(7), dp(8))
+            setBackgroundColor(panel)
         }
-        addText(box, title, 16f, blue, true)
-        lines.forEach { addText(box, it, 14f, Color.LTGRAY) }
-        val lp = LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = 12
+        text(box, title, 14f, blue, true, 8)
+        box.content()
+        val lp = LinearLayout.LayoutParams(-1, -2)
+        lp.bottomMargin = dp(11)
         body.addView(box, lp)
     }
 
+    private fun pairRow(parent: LinearLayout, leftLabel: String, leftValue: String,
+                        rightLabel: String, rightValue: String) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        text(left, leftLabel, 11f, muted, false, 8)
+        text(left, leftValue, 15f, Color.WHITE, true, 8)
+        text(right, rightLabel, 11f, muted, false, 8)
+        text(right, rightValue, 15f, Color.WHITE, true, 8)
+        row.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
+        parent.addView(row)
+    }
+
     private fun showPage(index: Int) {
+        currentPage = index
         body.removeAllViews()
         when (index) {
-            0 -> {
-                addText(body, "实时预警", 20f, Color.WHITE, true)
-                card("设备状态", listOf("ESP32：未连接", "等待设备数据；当前不显示模拟预警。"))
-                card("列车信息", listOf("运行方向：--       线路：--", "车次：--             车次类型：--", "当前速度：-- km/h", "公里标：--", "本务机车：--", "机车注册号：--"))
-                card("实时位置", listOf("等待定位数据"))
-            }
-            1 -> {
-                addText(body, "历史记录", 20f, Color.WHITE, true)
-                card("筛选记录", listOf("方向 / 车次 / 公里标 / 时间", "当前暂无历史数据"))
-            }
-            2 -> {
-                addText(body, "实时地图", 20f, Color.WHITE, true)
-                card("地图定位", listOf("等待 ESP32 定位数据", "经度：--        纬度：--"))
-            }
-            3 -> {
-                addText(body, "设备连接", 20f, Color.WHITE, true)
-                card("USB 串口", listOf("通过 USB OTG 连接 ESP32", "串口状态：未连接"))
-                card("Wi-Fi 网络", listOf("通过局域网连接 ESP32", "网络状态：未连接"))
-                addText(body, "通信协议与真实设备数据解析将在核对原始 LBJ APK 后接入。", 13f, Color.LTGRAY)
-            }
-            else -> {
-                addText(body, "设置", 20f, Color.WHITE, true)
-                card("设备管理", listOf("连接状态：未连接", "数据来源：无", "版本：1.0.0"))
-                card("说明", listOf("本版本为原生工程初始骨架，尚未实现真实设备通信。"))
-            }
+            0 -> warningPage()
+            1 -> historyPage()
+            2 -> mapPage()
+            3 -> connectionPage()
+            else -> settingsPage()
         }
-        for (i in 0 until nav.childCount) (nav.getChildAt(i) as TextView).setTextColor(if (i == index) blue else Color.LTGRAY)
+        for (i in 0 until nav.childCount) {
+            (nav.getChildAt(i) as TextView).setTextColor(if (i == index) blue else muted)
+            (nav.getChildAt(i) as TextView).setTypeface(null, if (i == index) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun warningPage() {
+        heading("实时预警")
+        card("列车运行信息") {
+            pairRow(this, "运行方向", "--", "线路信息", "--")
+            pairRow(this, "公里标", "--", "当前速度", "-- km/h")
+            val train = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+            }
+            train.addView(TextView(context).apply {
+                text = "--"; textSize = 25f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+            })
+            train.addView(TextView(context).apply {
+                text = "   车次类型：--"; textSize = 12f; setTextColor(muted)
+            })
+            addView(train)
+        }
+        card("机车信息") {
+            pairRow(this, "本务机车", "--", "机车注册号", "--")
+        }
+        card("实时位置") {
+            val map = TextView(context).apply {
+                text = "地图区域\n\n等待设备定位数据"; gravity = Gravity.CENTER
+                textSize = 14f; setTextColor(muted); setBackgroundColor(Color.rgb(10, 22, 35))
+                setPadding(dp(8), dp(28), dp(8), dp(28))
+            }
+            addView(map, LinearLayout.LayoutParams(-1, dp(170)))
+        }
+        text(body, "等待 ESP32 设备数据", 12f, muted, false, 3)
+    }
+
+    private fun historyPage() {
+        heading("历史记录")
+        card("筛选条件") {
+            spinnerRow(this, "运行方向", listOf("全部", "上行", "下行"))
+            spinnerRow(this, "线路名称", listOf("全部线路", "选择线路"))
+            spinnerRow(this, "本务机车", listOf("全部机车", "选择机车"))
+            spinnerRow(this, "车次类型", listOf("全部类型", "客运", "货运", "其他"))
+            val keyword = EditText(context).apply {
+                hint = "关键字搜索"; setHintTextColor(muted); setTextColor(Color.WHITE)
+                textSize = 14f; setSingleLine(true)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setBackgroundColor(panel2)
+            }
+            addView(keyword, LinearLayout.LayoutParams(-1, dp(44)))
+            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val time = Button(context).apply { text = "时间筛选"; setOnClickListener {
+                Toast.makeText(context, "时间筛选入口", Toast.LENGTH_SHORT).show()
+            } }
+            val export = Button(context).apply { text = "导出记录"; setOnClickListener {
+                Toast.makeText(context, "当前暂无可导出的真实记录", Toast.LENGTH_SHORT).show()
+            } }
+            actions.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
+            actions.addView(export, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(actions)
+        }
+        historyItem("上行", "G1234", "K128+500", "2026-12-24 08:32:16")
+        historyItem("下行", "货运列车", "K126+300", "2026-12-24 07:58:02")
+        historyItem("上行", "D5678", "K121+800", "2026-12-24 07:21:45")
+        text(body, "以上为界面展示样例；接入设备并产生记录后显示真实历史数据。", 11f, muted, false, 3)
+    }
+
+    private fun spinnerRow(parent: LinearLayout, label: String, choices: List<String>) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        text(row, label, 12f, muted, false, 5)
+        val spinner = Spinner(this)
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, choices)
+        row.addView(spinner, LinearLayout.LayoutParams(0, dp(42), 1f))
+        parent.addView(row)
+    }
+
+    private fun historyItem(direction: String, train: String, km: String, time: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(8), dp(9), dp(8))
+            setBackgroundColor(panel)
+        }
+        val summary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val main = TextView(this).apply {
+            text = "$direction   $train"; textSize = 16f; setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+        }
+        val marker = TextView(this).apply { text = km; textSize = 13f; setTextColor(blue) }
+        summary.addView(main, LinearLayout.LayoutParams(0, -2, 1f))
+        summary.addView(marker)
+        box.addView(summary)
+        text(box, time + "     ▾ 点击展开详情", 11f, muted, false, 2)
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            setPadding(dp(4), dp(8), dp(4), dp(2))
+        }
+        text(details, "运行方向：$direction        线路信息：--", 13f, Color.WHITE)
+        text(details, "公里标：$km        当前速度：-- km/h", 13f, Color.WHITE)
+        text(details, "车次：$train        车次类型：--", 13f, Color.WHITE)
+        text(details, "本务机车：--        机车注册号：--", 13f, Color.WHITE)
+        text(details, "纬度：--        经度：--", 13f, Color.WHITE)
+        text(details, "信号强度：-- dBm        设备电量：--%", 13f, Color.WHITE)
+        text(details, "预警时间：$time", 13f, Color.WHITE)
+        text(details, "数据记录时间：$time", 13f, Color.WHITE)
+        box.addView(details)
+        box.setOnClickListener {
+            details.visibility = if (details.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        val lp = LinearLayout.LayoutParams(-1, -2)
+        lp.bottomMargin = dp(9)
+        body.addView(box, lp)
+    }
+
+    private fun mapPage() {
+        heading("地图")
+        card("设备实时位置") {
+            val map = TextView(context).apply {
+                text = "地图显示区域\n\n等待 ESP32 定位数据"
+                gravity = Gravity.CENTER; textSize = 14f; setTextColor(muted)
+                setBackgroundColor(Color.rgb(10, 22, 35)); setPadding(dp(8), dp(55), dp(8), dp(55))
+            }
+            addView(map, LinearLayout.LayoutParams(-1, dp(250)))
+            text(this, "纬度：--", 13f, Color.WHITE)
+            text(this, "经度：--", 13f, Color.WHITE)
+        }
+    }
+
+    private fun connectionPage() {
+        heading("连接")
+        card("USB 串口") {
+            text(this, "通过 USB OTG 连接 ESP32 设备", 13f, muted)
+            text(this, "连接状态：未连接", 13f, Color.WHITE)
+            val button = Button(context).apply { text = "USB 串口配置"; setOnClickListener {
+                Toast.makeText(context, "USB 串口连接功能尚未接入", Toast.LENGTH_LONG).show()
+            } }
+            addView(button)
+        }
+        card("Wi-Fi 网络") {
+            text(this, "通过 Wi-Fi 局域网连接 ESP32", 13f, muted)
+            text(this, "连接状态：未连接", 13f, Color.WHITE)
+            val button = Button(context).apply { text = "Wi-Fi 网络配置"; setOnClickListener {
+                Toast.makeText(context, "Wi-Fi 网络连接功能尚未接入", Toast.LENGTH_LONG).show()
+            } }
+            addView(button)
+        }
+    }
+
+    private fun settingsPage() {
+        heading("设置")
+        card("设备状态") {
+            text(this, "设备连接状态：未连接", 14f, Color.WHITE)
+            text(this, "数据来源：暂无", 14f, Color.WHITE)
+            text(this, "数据接收状态：等待设备", 14f, Color.WHITE)
+        }
+        card("应用信息") {
+            text(this, "LBJ 铁路预警器", 14f, Color.WHITE)
+            text(this, "个人使用版本 · UI 更新构建", 12f, muted)
+        }
     }
 }
