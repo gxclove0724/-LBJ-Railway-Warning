@@ -2,12 +2,17 @@ package com.lbj.railwaywarning
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.os.Build
+import android.Manifest
+import android.content.pm.PackageManager
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.net.InetSocketAddress
@@ -49,6 +54,9 @@ class MainActivity : Activity() {
     private val receiveBuffer = StringBuilder()
     private val decoder = LbjStreamDecoder()
     private var latestAlert: LbjDecodedRecord? = null
+    private var notificationEnabled = false
+    private var speechEnabled = false
+    private val speechFields = linkedSetOf("车次", "运行方向", "线路", "速度")
     private var permissionReceiverRegistered = false
     private val usbPermissionAction = "com.lbj.railwaywarning.USB_PERMISSION"
     private val usbPermissionReceiver = object : BroadcastReceiver() {
@@ -109,6 +117,11 @@ class MainActivity : Activity() {
         val usbFilter = IntentFilter(usbPermissionAction)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbPermissionReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(usbPermissionReceiver, usbFilter)
         permissionReceiverRegistered = true
+        val prefs = getSharedPreferences("lbj_settings", MODE_PRIVATE)
+        notificationEnabled = prefs.getBoolean("notification_enabled", false)
+        speechEnabled = prefs.getBoolean("speech_enabled", false)
+        speechFields.clear()
+        speechFields.addAll(prefs.getStringSet("speech_fields", setOf("车次", "运行方向", "线路", "速度")) ?: emptySet())
         showPage(0)
     }
 
@@ -622,6 +635,7 @@ class MainActivity : Activity() {
             if (decodedRecords.isNotEmpty()) {
                 latestAlert = decodedRecords.last()
                 status.text = "${latestAlert?.signalStrength.ifNullDash()} dBm   ▰ ${latestAlert?.batteryVoltage.ifNullDash()}"
+                decodedRecords.forEach { record -> postWarningNotification(record); if (speechEnabled) tts?.speak(alertText(record), android.speech.tts.TextToSpeech.QUEUE_ADD, null, "lbj_alert") }
                 if (currentPage == 0) showPage(0)
             }
             if (currentPage == 3) showPage(3)
@@ -632,14 +646,54 @@ class MainActivity : Activity() {
 
     private fun settingsPage() {
         heading("设置")
-        card("设备状态") {
-            text(this, "设备连接状态：未连接", 14f, Color.WHITE)
-            text(this, "数据来源：暂无", 14f, Color.WHITE)
-            text(this, "数据接收状态：等待设备", 14f, Color.WHITE)
+        card("预警提醒") {
+            val notifySwitch = Switch(context).apply { text = "通知栏提醒"; setTextColor(Color.WHITE); isChecked = notificationEnabled }
+            notifySwitch.setOnCheckedChangeListener { _, checked ->
+                notificationEnabled = checked
+                getSharedPreferences("lbj_settings", MODE_PRIVATE).edit().putBoolean("notification_enabled", checked).apply()
+                if (checked && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3101)
+            }
+            addView(notifySwitch)
+            val speechSwitch = Switch(context).apply { text = "声音播报"; setTextColor(Color.WHITE); isChecked = speechEnabled }
+            speechSwitch.setOnCheckedChangeListener { _, checked -> speechEnabled = checked; getSharedPreferences("lbj_settings", MODE_PRIVATE).edit().putBoolean("speech_enabled", checked).apply() }
+            addView(speechSwitch)
+            addView(Button(context).apply { text = "选择语音播报内容"; setOnClickListener { showSpeechFieldsDialog() } })
+            text(this, "通知和声音播报互相独立，可分别开启或关闭。", 12f, muted)
         }
-        card("应用信息") {
-            text(this, "LBJ 铁路预警器", 14f, Color.WHITE)
-            text(this, "个人使用版本 · UI 更新构建", 12f, muted)
-        }
+        card("应用信息") { text(this, "LBJ 铁路预警器", 14f, Color.WHITE); text(this, "个人使用版本 · UI 更新构建", 12f, muted) }
+    }
+
+    private fun showSpeechFieldsDialog() {
+        val options = arrayOf("车次", "运行方向", "线路", "速度", "公里标", "本务机车", "机车注册号")
+        val checked = BooleanArray(options.size) { speechFields.contains(options[it]) }
+        AlertDialog.Builder(this).setTitle("选择语音播报内容")
+            .setMultiChoiceItems(options, checked) { _, which, value -> if (value) speechFields.add(options[which]) else speechFields.remove(options[which]) }
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ -> getSharedPreferences("lbj_settings", MODE_PRIVATE).edit().putStringSet("speech_fields", speechFields.toSet()).apply(); Toast.makeText(this, "播报内容已保存", Toast.LENGTH_SHORT).show() }
+            .show()
+    }
+
+    private fun alertText(record: LbjDecodedRecord): String {
+        val parts = mutableListOf<String>()
+        if (speechFields.contains("车次")) parts.add("车次 " + record.trainNumber.ifBlank { "未知" })
+        if (speechFields.contains("运行方向")) parts.add(record.direction.ifBlank { "方向未知" })
+        if (speechFields.contains("线路")) parts.add("线路 " + record.line.ifBlank { "未知" })
+        if (speechFields.contains("速度")) parts.add("速度 " + record.speed.ifBlank { "未知" } + " 公里每小时")
+        if (speechFields.contains("公里标")) parts.add("公里标 " + record.mileage.ifBlank { "未知" })
+        if (speechFields.contains("本务机车")) parts.add("本务机车 " + record.leadingLocomotive.ifBlank { "未知" })
+        if (speechFields.contains("机车注册号")) parts.add("机车注册号 " + record.locomotiveRegNumber.ifBlank { "未知" })
+        return parts.joinToString("，").ifBlank { "收到新的铁路预警信息" }
+    }
+
+    private fun postWarningNotification(record: LbjDecodedRecord) {
+        if (!notificationEnabled) return
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "lbj_warning"
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, "铁路预警提醒", NotificationManager.IMPORTANCE_HIGH))
+        val content = alertText(record)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId) else Notification.Builder(this)
+        builder.setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("LBJ 铁路预警").setContentText(content).setStyle(Notification.BigTextStyle().bigText(content)).setAutoCancel(true)
+        manager.notify(3102, builder.build())
     }
 }
