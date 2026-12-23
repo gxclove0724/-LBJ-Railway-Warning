@@ -17,6 +17,9 @@ android {
         versionCode = 1
         versionName = "1.0.0"
     }
+    dependencies {
+        implementation("com.github.mik3y:usb-serial-for-android:3.8.1")
+    }
     kotlinOptions {
         jvmTarget = "17"
     }
