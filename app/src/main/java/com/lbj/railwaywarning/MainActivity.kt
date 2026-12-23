@@ -47,6 +47,8 @@ class MainActivity : Activity() {
     private var usbConnection: UsbDeviceConnection? = null
     private var receiveSummary = "尚未收到数据"
     private val receiveBuffer = StringBuilder()
+    private val decoder = LbjStreamDecoder()
+    private var latestAlert: LbjDecodedRecord? = null
     private var permissionReceiverRegistered = false
     private val usbPermissionAction = "com.lbj.railwaywarning.USB_PERMISSION"
     private val usbPermissionReceiver = object : BroadcastReceiver() {
@@ -210,8 +212,8 @@ class MainActivity : Activity() {
     private fun warningPage() {
         heading("实时预警")
         card("列车运行信息") {
-            pairRow(this, "运行方向", "--", "线路信息", "--")
-            pairRow(this, "公里标", "--", "当前速度", "-- km/h")
+            pairRow(this, "运行方向", latestAlert?.direction.ifNullDash(), "线路信息", latestAlert?.line.ifNullDash())
+            pairRow(this, "公里标", latestAlert?.mileage.ifNullDash(), "当前速度", latestAlert?.speed?.let { "$it km/h" }.ifNullDash())
             val train = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -223,19 +225,19 @@ class MainActivity : Activity() {
                 }
             }
             train.addView(TextView(context).apply {
-                text = "--"; textSize = 25f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+                text = latestAlert?.trainNumber.ifNullDash(); textSize = 25f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
             })
             train.addView(TextView(context).apply {
-                text = "   车次类型：--"; textSize = 12f; setTextColor(muted)
+                text = "   车次类型：${latestAlert?.trainType.ifNullDash()}"; textSize = 12f; setTextColor(muted)
             })
             addView(train, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
         }
         card("机车信息") {
-            pairRow(this, "本务机车", "--", "机车注册号", "--")
+            pairRow(this, "本务机车", latestAlert?.leadingLocomotive.ifNullDash(), "机车注册号", latestAlert?.locomotiveRegNumber.ifNullDash())
         }
         card("实时位置") {
             val map = TextView(context).apply {
-                text = "地图区域\n\n等待设备定位数据"; gravity = Gravity.CENTER
+                text = "地图区域\n\n纬度：${latestAlert?.latitude.ifNullDash()}\n经度：${latestAlert?.longitude.ifNullDash()}"; gravity = Gravity.CENTER
                 textSize = 14f; setTextColor(muted); setBackgroundColor(Color.rgb(10, 22, 35))
                 setPadding(dp(8), dp(28), dp(8), dp(28))
             }
@@ -539,7 +541,7 @@ class MainActivity : Activity() {
                 while (!socket.isClosed) {
                     val count = input.read(bytes)
                     if (count < 0) break
-                    if (count > 0) appendReceived(String(bytes, 0, count, Charsets.UTF_8))
+                    if (count > 0) appendReceivedBytes(bytes.copyOf(count))
                 }
                 throw IOException("设备已关闭连接")
             } catch (e: Exception) {
@@ -604,14 +606,27 @@ class MainActivity : Activity() {
         receiveSummary = "USB 已断开"
     }
 
-    private fun appendReceived(value: String) {
+    private fun appendReceivedBytes(bytes: ByteArray) {
+        val decodedRecords = decoder.feedBytes(bytes)
+        val displayText = bytes.toString(Charsets.UTF_8)
         runOnUiThread {
-            receiveBuffer.append(value)
+            receiveBuffer.append(displayText)
             if (receiveBuffer.length > 2500) receiveBuffer.delete(0, receiveBuffer.length - 2500)
-            receiveSummary = "正在接收数据 · ${receiveBuffer.length} 字符"
+            receiveSummary = if (decodedRecords.isNotEmpty()) {
+                "成功解析 ${decodedRecords.size} 条 LBJ 预警记录"
+            } else {
+                "正在接收数据 · ${receiveBuffer.length} 字符"
+            }
+            if (decodedRecords.isNotEmpty()) {
+                latestAlert = decodedRecords.last()
+                status.text = "${latestAlert?.signalStrength.ifNullDash()} dBm   ▰ ${latestAlert?.batteryVoltage.ifNullDash()}"
+                if (currentPage == 0) showPage(0)
+            }
             if (currentPage == 3) showPage(3)
         }
     }
+
+    private fun String?.ifNullDash(): String = this?.takeIf { it.isNotBlank() } ?: "--"
 
     private fun settingsPage() {
         heading("设置")
