@@ -1,6 +1,10 @@
 package com.lbj.railwaywarning
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.hardware.usb.UsbManager
+import android.text.InputType
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
@@ -18,6 +22,12 @@ class MainActivity : Activity() {
     private lateinit var nav: LinearLayout
     private lateinit var status: TextView
     private var currentPage = 0
+    private var wifiIp = ""
+    private var wifiPort = "8080"
+    private var wifiConnected = false
+    private var usbConnected = false
+    private var selectedUsb = ""
+    private var selectedBaud = "115200"
     private val pages = listOf("预警", "历史", "地图", "连接", "设置")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -250,20 +260,117 @@ class MainActivity : Activity() {
         heading("连接")
         card("USB 串口") {
             text(this, "通过 USB OTG 连接 ESP32 设备", 13f, muted)
-            text(this, "连接状态：未连接", 13f, Color.WHITE)
-            val button = Button(context).apply { text = "USB 串口配置"; setOnClickListener {
-                Toast.makeText(context, "USB 串口连接功能尚未接入", Toast.LENGTH_LONG).show()
-            } }
+            text(this, "连接状态：" + if (usbConnected) "已连接（界面状态）" else "未连接", 13f, Color.WHITE)
+            val button = Button(context).apply { text = "打开 USB 串口配置"; setOnClickListener { showUsbDialog() } }
             addView(button)
         }
         card("Wi-Fi 网络") {
             text(this, "通过 Wi-Fi 局域网连接 ESP32", 13f, muted)
-            text(this, "连接状态：未连接", 13f, Color.WHITE)
-            val button = Button(context).apply { text = "Wi-Fi 网络配置"; setOnClickListener {
-                Toast.makeText(context, "Wi-Fi 网络连接功能尚未接入", Toast.LENGTH_LONG).show()
-            } }
+            text(this, "目标地址：${if (wifiIp.isBlank()) "未设置" else wifiIp + ":" + wifiPort}", 13f, Color.WHITE)
+            text(this, "连接状态：" + if (wifiConnected) "已连接（界面状态）" else "未连接", 13f, Color.WHITE)
+            val button = Button(context).apply { text = "打开 Wi-Fi 配置"; setOnClickListener { showWifiDialog() } }
             addView(button)
         }
+    }
+
+    private fun showWifiDialog() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val ip = EditText(this).apply {
+            hint = "例如：192.168.4.1"
+            setText(wifiIp)
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val port = EditText(this).apply {
+            hint = "例如：8080"
+            setText(wifiPort)
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        layout.addView(TextView(this).apply { text = "ESP32 IP 地址"; setTextColor(Color.WHITE); textSize = 13f })
+        layout.addView(ip)
+        layout.addView(TextView(this).apply { text = "端口"; setTextColor(Color.WHITE); textSize = 13f })
+        layout.addView(port)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Wi-Fi 网络连接")
+            .setView(layout)
+            .setNegativeButton("取消", null)
+            .setNeutralButton(if (wifiConnected) "断开连接" else "断开", null)
+            .setPositiveButton(if (wifiConnected) "保存配置" else "连接", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                wifiConnected = false
+                dialog.dismiss()
+                showPage(3)
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val address = ip.text.toString().trim()
+                val p = port.text.toString().trim().toIntOrNull()
+                if (address.isBlank() || p == null || p !in 1..65535) {
+                    Toast.makeText(this, "请输入有效的 IP 地址和 1-65535 端口", Toast.LENGTH_LONG).show()
+                } else {
+                    wifiIp = address
+                    wifiPort = p.toString()
+                    wifiConnected = false
+                    dialog.dismiss()
+                    showPage(3)
+                    Toast.makeText(this, "配置已保存；真实 Wi-Fi Socket 通信尚未接入", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showUsbDialog() {
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val devices = manager.deviceList.values.toList()
+        val names = if (devices.isEmpty()) listOf("未检测到 USB 串口设备") else
+            devices.map { "USB 设备：VID ${it.vendorId} / PID ${it.productId}" }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        layout.addView(TextView(this).apply { text = "选择 USB 设备"; setTextColor(Color.WHITE); textSize = 13f })
+        val deviceSpinner = Spinner(this)
+        deviceSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
+        layout.addView(deviceSpinner)
+        layout.addView(TextView(this).apply { text = "波特率"; setTextColor(Color.WHITE); textSize = 13f })
+        val baudSpinner = Spinner(this)
+        val baudRates = listOf("9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600")
+        baudSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, baudRates)
+        baudSpinner.setSelection(baudRates.indexOf(selectedBaud).coerceAtLeast(0))
+        layout.addView(baudSpinner)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("USB 串口连接")
+            .setView(layout)
+            .setNegativeButton("取消", null)
+            .setNeutralButton(if (usbConnected) "断开连接" else "关闭", null)
+            .setPositiveButton(if (usbConnected) "保存配置" else "连接", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                usbConnected = false
+                dialog.dismiss()
+                showPage(3)
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                selectedBaud = baudSpinner.selectedItem.toString()
+                selectedUsb = if (devices.isNotEmpty()) names[deviceSpinner.selectedItemPosition] else ""
+                if (devices.isEmpty()) {
+                    Toast.makeText(this, "请先通过 OTG 连接 USB 串口设备", Toast.LENGTH_LONG).show()
+                } else {
+                    usbConnected = false
+                    dialog.dismiss()
+                    showPage(3)
+                    Toast.makeText(this, "设备和波特率配置已保存；真实串口通信尚未接入", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun settingsPage() {
