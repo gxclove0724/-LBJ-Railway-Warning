@@ -243,7 +243,7 @@ class MainActivity : Activity() {
             }
             addView(map, LinearLayout.LayoutParams(-1, dp(170)))
         }
-        text(body, "等待 ESP32 设备数据", 12f, muted, false, 3)
+        text(body, if (latestAlert == null) "等待 ESP32 设备数据" else "最近解析：${latestAlert?.receiveTime}", 12f, muted, false, 3)
     }
 
     private fun historyPage() {
@@ -395,13 +395,13 @@ class MainActivity : Activity() {
         heading("地图")
         card("设备实时位置") {
             val map = TextView(context).apply {
-                text = "地图显示区域\n\n等待 ESP32 定位数据"
+                text = "地图显示区域\n\n纬度：${latestAlert?.latitude.ifNullDash()}\n经度：${latestAlert?.longitude.ifNullDash()}"
                 gravity = Gravity.CENTER; textSize = 14f; setTextColor(muted)
                 setBackgroundColor(Color.rgb(10, 22, 35)); setPadding(dp(8), dp(55), dp(8), dp(55))
             }
             addView(map, LinearLayout.LayoutParams(-1, dp(250)))
-            text(this, "纬度：--", 13f, Color.WHITE)
-            text(this, "经度：--", 13f, Color.WHITE)
+            text(this, "纬度：${latestAlert?.latitude.ifNullDash()}", 13f, Color.WHITE)
+            text(this, "经度：${latestAlert?.longitude.ifNullDash()}", 13f, Color.WHITE)
         }
     }
 
