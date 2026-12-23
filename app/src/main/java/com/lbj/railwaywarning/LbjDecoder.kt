@@ -45,6 +45,13 @@ class LbjStreamDecoder {
     private val labelPattern = Regex(labels.joinToString("|") { Regex.escape(it) })
 
     @Synchronized
+    fun reset() {
+        lineBytes.reset()
+        block.setLength(0)
+        inWarningBlock = false
+    }
+
+    @Synchronized
     fun feedBytes(bytes: ByteArray, length: Int = bytes.size): List<LbjDecodedRecord> {
         val records = mutableListOf<LbjDecodedRecord>()
         for (i in 0 until length.coerceIn(0, bytes.size)) {
