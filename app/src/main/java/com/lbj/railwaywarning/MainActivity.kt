@@ -167,34 +167,74 @@ class MainActivity : Activity() {
     }
 
     private fun historyPage() {
-        heading("历史记录")
-        card("筛选条件") {
-            spinnerRow(this, "运行方向", listOf("全部", "上行", "下行"))
-            spinnerRow(this, "线路名称", listOf("全部线路", "选择线路"))
-            spinnerRow(this, "本务机车", listOf("全部机车", "选择机车"))
-            spinnerRow(this, "车次类型", listOf("全部类型", "客运", "货运", "其他"))
-            val keyword = EditText(context).apply {
-                hint = "关键字搜索"; setHintTextColor(muted); setTextColor(Color.WHITE)
-                textSize = 14f; setSingleLine(true)
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                setBackgroundColor(panel2)
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "历史记录"; textSize = 19f; setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+        }
+        val filterButton = Button(this).apply {
+            text = "筛选条件  ☷"
+            setOnClickListener { showHistoryFilters() }
+        }
+        top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(filterButton)
+        body.addView(top, LinearLayout.LayoutParams(-1, -2))
+        card("记录操作") {
+            text(this, "可按方向、线路、机车、车次类型和关键字筛选历史记录。", 12f, muted)
+            val export = Button(context).apply {
+                text = "导出记录"
+                setOnClickListener {
+                    Toast.makeText(context, "当前暂无可导出的真实记录", Toast.LENGTH_SHORT).show()
+                }
             }
-            addView(keyword, LinearLayout.LayoutParams(-1, dp(44)))
-            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            val time = Button(context).apply { text = "时间筛选"; setOnClickListener {
-                Toast.makeText(context, "时间筛选入口", Toast.LENGTH_SHORT).show()
-            } }
-            val export = Button(context).apply { text = "导出记录"; setOnClickListener {
-                Toast.makeText(context, "当前暂无可导出的真实记录", Toast.LENGTH_SHORT).show()
-            } }
-            actions.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
-            actions.addView(export, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(actions)
+            addView(export)
         }
         historyItem("上行", "G1234", "K128+500", "2026-12-24 08:32:16")
         historyItem("下行", "货运列车", "K126+300", "2026-12-24 07:58:02")
         historyItem("上行", "D5678", "K121+800", "2026-12-24 07:21:45")
         text(body, "以上为界面展示样例；接入设备并产生记录后显示真实历史数据。", 11f, muted, false, 3)
+    }
+
+    private fun showHistoryFilters() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        spinnerRow(content, "运行方向", listOf("全部", "上行", "下行"))
+        spinnerRow(content, "线路名称", listOf("全部线路", "选择线路"))
+        spinnerRow(content, "本务机车", listOf("全部机车", "选择机车"))
+        spinnerRow(content, "车次类型", listOf("全部类型", "客运", "货运", "其他"))
+        val keyword = EditText(this).apply {
+            hint = "输入车次、公里标等关键字"
+            setHintTextColor(muted); setTextColor(Color.WHITE)
+            textSize = 14f; setSingleLine(true)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setBackgroundColor(panel2)
+        }
+        content.addView(keyword, LinearLayout.LayoutParams(-1, dp(44)))
+        val timeButton = Button(this).apply {
+            text = "时间筛选"
+            setOnClickListener {
+                Toast.makeText(this@MainActivity, "时间筛选入口", Toast.LENGTH_SHORT).show()
+            }
+        }
+        content.addView(timeButton)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("历史记录筛选")
+            .setView(scroll)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("重置", null)
+            .setPositiveButton("应用筛选") { _, _ ->
+                Toast.makeText(this, "筛选条件已应用（筛选逻辑待接入真实历史数据）", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun spinnerRow(parent: LinearLayout, label: String, choices: List<String>) {
