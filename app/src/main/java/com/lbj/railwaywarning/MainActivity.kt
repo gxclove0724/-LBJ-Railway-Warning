@@ -41,7 +41,7 @@ class MainActivity : Activity() {
         root.addView(header)
         val line = View(this).apply { setBackgroundColor(Color.rgb(35, 55, 78)) }
         root.addView(line, LinearLayout.LayoutParams(-1, dp(1)))
-        val scroller = ScrollView(this).apply { fillViewport = true; isVerticalScrollBarEnabled = false }
+        val scroller = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(15), dp(12), dp(15), dp(18))
