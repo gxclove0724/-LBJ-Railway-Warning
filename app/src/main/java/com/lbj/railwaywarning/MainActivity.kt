@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.*
 
 class MainActivity : Activity() {
@@ -120,6 +121,9 @@ class MainActivity : Activity() {
 
     private fun showPage(index: Int) {
         currentPage = index
+        body.animate().cancel()
+        body.alpha = 0.72f
+        body.translationY = dp(7).toFloat()
         body.removeAllViews()
         when (index) {
             0 -> warningPage()
@@ -128,9 +132,23 @@ class MainActivity : Activity() {
             3 -> connectionPage()
             else -> settingsPage()
         }
+        body.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(220)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
         for (i in 0 until nav.childCount) {
-            (nav.getChildAt(i) as TextView).setTextColor(if (i == index) blue else muted)
-            (nav.getChildAt(i) as TextView).setTypeface(null, if (i == index) Typeface.BOLD else Typeface.NORMAL)
+            val item = nav.getChildAt(i) as TextView
+            item.animate().cancel()
+            item.setTextColor(if (i == index) blue else muted)
+            item.setTypeface(null, if (i == index) Typeface.BOLD else Typeface.NORMAL)
+            if (i == index) {
+                item.scaleX = 0.96f
+                item.scaleY = 0.96f
+                item.animate().scaleX(1f).scaleY(1f).setDuration(160)
+                    .setInterpolator(DecelerateInterpolator()).start()
+            }
         }
     }
 
@@ -275,7 +293,22 @@ class MainActivity : Activity() {
         text(details, "数据记录时间：$time", 13f, Color.WHITE)
         box.addView(details)
         box.setOnClickListener {
-            details.visibility = if (details.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (details.visibility == View.VISIBLE) {
+                details.animate().cancel()
+                details.animate().alpha(0f).translationY(-dp(5).toFloat()).setDuration(130)
+                    .setInterpolator(DecelerateInterpolator())
+                    .withEndAction {
+                        details.visibility = View.GONE
+                        details.alpha = 1f
+                        details.translationY = 0f
+                    }.start()
+            } else {
+                details.visibility = View.VISIBLE
+                details.alpha = 0f
+                details.translationY = -dp(5).toFloat()
+                details.animate().alpha(1f).translationY(0f).setDuration(190)
+                    .setInterpolator(DecelerateInterpolator()).start()
+            }
         }
         val lp = LinearLayout.LayoutParams(-1, -2)
         lp.bottomMargin = dp(9)
