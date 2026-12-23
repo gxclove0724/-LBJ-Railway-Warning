@@ -132,7 +132,6 @@ class MainActivity : Activity() {
         speechEnabled = prefs.getBoolean("speech_enabled", false)
         speechFields.clear()
         speechFields.addAll(prefs.getStringSet("speech_fields", setOf("车次", "运行方向", "线路", "速度")) ?: emptySet())
-        val prefs = getSharedPreferences("lbj_settings", MODE_PRIVATE)
         notificationEnabled = prefs.getBoolean("notification_enabled", false)
         speechEnabled = prefs.getBoolean("speech_enabled", false)
         speechFields.clear()
