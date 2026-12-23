@@ -720,6 +720,17 @@ class MainActivity : Activity() {
 
     private fun settingsPage() {
         heading("设置")
+        card("地图来源") {
+            val choices = listOf("OpenRailwayMap", "OpenStreetMap", "小破球铁路干线地图")
+            val spinner = Spinner(context)
+            spinner.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, choices)
+            spinner.setSelection(choices.indexOf(mapSource).coerceAtLeast(0))
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { mapSource = choices[position]; getSharedPreferences("lbj_settings", MODE_PRIVATE).edit().putString("map_source", mapSource).apply() }
+            }
+            addView(spinner, LinearLayout.LayoutParams(-1, dp(44)))
+        }
         card("预警提醒") {
             val notifySwitch = Switch(context).apply { text = "通知栏提醒"; setTextColor(Color.WHITE); isChecked = notificationEnabled }
             notifySwitch.setOnCheckedChangeListener { _, checked ->
@@ -732,11 +743,10 @@ class MainActivity : Activity() {
             speechSwitch.setOnCheckedChangeListener { _, checked -> speechEnabled = checked; getSharedPreferences("lbj_settings", MODE_PRIVATE).edit().putBoolean("speech_enabled", checked).apply() }
             addView(speechSwitch)
             addView(Button(context).apply { text = "选择语音播报内容"; setOnClickListener { showSpeechFieldsDialog() } })
-            text(this, "通知和声音播报互相独立，可分别开启或关闭。", 12f, muted)
+            text(this, "通知和声音播报独立控制，可分别开启或关闭。", 12f, muted)
         }
         card("应用信息") { text(this, "LBJ 铁路预警器", 14f, Color.WHITE); text(this, "个人使用版本 · UI 更新构建", 12f, muted) }
     }
-
     private fun showSpeechFieldsDialog() {
         val options = arrayOf("车次", "运行方向", "线路", "速度", "公里标", "本务机车", "机车注册号")
         val checked = BooleanArray(options.size) { speechFields.contains(options[it]) }
