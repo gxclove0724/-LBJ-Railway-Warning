@@ -1,6 +1,18 @@
 package com.lbj.railwaywarning
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.os.Build
+import com.hoho.android.usbserial.driver.UsbSerialPort
+import com.hoho.android.usbserial.driver.UsbSerialProber
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.io.IOException
 import android.app.AlertDialog
 import android.content.Context
 import android.hardware.usb.UsbManager
@@ -30,6 +42,23 @@ class MainActivity : Activity() {
     private var usbConnected = false
     private var selectedUsb = ""
     private var selectedBaud = "115200"
+    private var tcpSocket: Socket? = null
+    private var usbPort: UsbSerialPort? = null
+    private var usbConnection: UsbDeviceConnection? = null
+    private var receiveSummary = "尚未收到数据"
+    private val receiveBuffer = StringBuilder()
+    private var permissionReceiverRegistered = false
+    private val usbPermissionAction = "com.lbj.railwaywarning.USB_PERMISSION"
+    private val usbPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != usbPermissionAction) return
+            @Suppress("DEPRECATION")
+            val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            if (granted && device != null) openUsbDevice(device)
+            else Toast.makeText(this@MainActivity, "未获得 USB 设备授权", Toast.LENGTH_LONG).show()
+        }
+    }
     private val pages = listOf("预警", "历史", "地图", "连接", "设置")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,7 +104,17 @@ class MainActivity : Activity() {
         }
         root.addView(nav)
         setContentView(root)
+        val usbFilter = IntentFilter(usbPermissionAction)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbPermissionReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(usbPermissionReceiver, usbFilter)
+        permissionReceiverRegistered = true
         showPage(0)
+    }
+
+    override fun onDestroy() {
+        stopTcp()
+        stopUsb()
+        if (permissionReceiverRegistered) unregisterReceiver(usbPermissionReceiver)
+        super.onDestroy()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -465,6 +504,97 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun startTcp(host: String, port: Int) {
+        stopTcp()
+        receiveSummary = "正在连接 $host:$port"
+        showPage(3)
+        Thread {
+            try {
+                val socket = Socket()
+                socket.connect(InetSocketAddress(host, port), 6000)
+                socket.tcpNoDelay = true
+                tcpSocket = socket
+                wifiConnected = true
+                runOnUiThread { receiveSummary = "TCP 已连接，等待 ESP32 数据"; if (currentPage == 3) showPage(3) }
+                val input = socket.getInputStream()
+                val bytes = ByteArray(2048)
+                while (!socket.isClosed) {
+                    val count = input.read(bytes)
+                    if (count < 0) break
+                    if (count > 0) appendReceived(String(bytes, 0, count, Charsets.UTF_8))
+                }
+                throw IOException("设备已关闭连接")
+            } catch (e: Exception) {
+                wifiConnected = false
+                runOnUiThread { receiveSummary = "Wi-Fi 连接失败/已断开：${e.message ?: "未知错误"}"; if (currentPage == 3) showPage(3) }
+            } finally {
+                try { tcpSocket?.close() } catch (_: Exception) {}
+                tcpSocket = null
+                wifiConnected = false
+            }
+        }.start()
+    }
+
+    private fun stopTcp() {
+        try { tcpSocket?.close() } catch (_: Exception) {}
+        tcpSocket = null
+        wifiConnected = false
+        receiveSummary = "Wi-Fi 已断开"
+    }
+
+    private fun requestUsbPermission(device: UsbDevice) {
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        if (manager.hasPermission(device)) { openUsbDevice(device); return }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+        val permissionIntent = PendingIntent.getBroadcast(this, 0, Intent(usbPermissionAction).setPackage(packageName), flags)
+        manager.requestPermission(device, permissionIntent)
+    }
+
+    private fun openUsbDevice(device: UsbDevice) {
+        try {
+            val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+            val driver = UsbSerialProber.getDefaultProber().probeDevice(device) ?: throw IOException("未找到 USB 串口驱动")
+            val connection = manager.openDevice(device) ?: throw IOException("无法打开 USB 设备")
+            val port = driver.ports.firstOrNull() ?: throw IOException("没有可用串口")
+            port.open(connection)
+            port.setParameters(selectedBaud.toInt(), 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            usbConnection = connection
+            usbPort = port
+            usbConnected = true
+            receiveSummary = "USB 串口已连接，等待 ESP32 数据"
+            showPage(3)
+            Thread {
+                val buffer = ByteArray(2048)
+                try {
+                    while (usbConnected && usbPort === port) {
+                        val count = port.read(buffer, 1000)
+                        if (count > 0) appendReceived(String(buffer, 0, count, Charsets.UTF_8))
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread { usbConnected = false; receiveSummary = "USB 接收异常：${e.message ?: "设备断开"}"; if (currentPage == 3) showPage(3) }
+                }
+            }.start()
+        } catch (e: Exception) { Toast.makeText(this, "USB 连接失败：${e.message}", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun stopUsb() {
+        usbConnected = false
+        try { usbPort?.close() } catch (_: Exception) {}
+        try { usbConnection?.close() } catch (_: Exception) {}
+        usbPort = null
+        usbConnection = null
+        receiveSummary = "USB 已断开"
+    }
+
+    private fun appendReceived(value: String) {
+        runOnUiThread {
+            receiveBuffer.append(value)
+            if (receiveBuffer.length > 2500) receiveBuffer.delete(0, receiveBuffer.length - 2500)
+            receiveSummary = "正在接收数据 · ${receiveBuffer.length} 字符"
+            if (currentPage == 3) showPage(3)
+        }
     }
 
     private fun settingsPage() {
