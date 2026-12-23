@@ -30,6 +30,12 @@ import android.view.Gravity
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.*
+import android.speech.tts.TextToSpeech
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+import android.webkit.WebView
+import android.webkit.WebViewClient
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(7, 15, 27)
@@ -57,6 +63,10 @@ class MainActivity : Activity() {
     private var notificationEnabled = false
     private var speechEnabled = false
     private val speechFields = linkedSetOf("车次", "运行方向", "线路", "速度")
+    private var tts: TextToSpeech? = null
+    private val historyRecords = mutableListOf<LbjDecodedRecord>()
+    private var mapSource = "OpenRailwayMap"
+    private var mapWebView: WebView? = null
     private var permissionReceiverRegistered = false
     private val usbPermissionAction = "com.lbj.railwaywarning.USB_PERMISSION"
     private val usbPermissionReceiver = object : BroadcastReceiver() {
@@ -122,10 +132,23 @@ class MainActivity : Activity() {
         speechEnabled = prefs.getBoolean("speech_enabled", false)
         speechFields.clear()
         speechFields.addAll(prefs.getStringSet("speech_fields", setOf("车次", "运行方向", "线路", "速度")) ?: emptySet())
+        val prefs = getSharedPreferences("lbj_settings", MODE_PRIVATE)
+        notificationEnabled = prefs.getBoolean("notification_enabled", false)
+        speechEnabled = prefs.getBoolean("speech_enabled", false)
+        speechFields.clear()
+        speechFields.addAll(prefs.getStringSet("speech_fields", setOf("车次", "运行方向", "线路", "速度")) ?: emptySet())
+        mapSource = prefs.getString("map_source", "OpenRailwayMap") ?: "OpenRailwayMap"
+        loadHistory()
+        tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.CHINA }
         showPage(0)
     }
 
     override fun onDestroy() {
+        tts?.stop()
+        tts?.shutdown()
+        mapWebView?.destroy()
+        mapWebView = null
+
         stopTcp()
         stopUsb()
         if (permissionReceiverRegistered) unregisterReceiver(usbPermissionReceiver)
@@ -289,8 +312,12 @@ class MainActivity : Activity() {
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(actions)
         body.addView(top, LinearLayout.LayoutParams(-1, -2))
-        text(body, "暂无历史记录", 15f, Color.WHITE, true, 3)
-        text(body, "设备接收到并保存预警数据后，将在这里显示。", 12f, muted, false, 3)
+        if (historyRecords.isEmpty()) {
+            text(body, "暂无历史记录", 15f, Color.WHITE, true, 3)
+            text(body, "设备接收到预警数据后，将自动保存到这里。", 12f, muted, false, 3)
+        } else historyRecords.asReversed().forEach { record ->
+            historyItem(record.direction.ifNullDash(), record.trainNumber.ifNullDash(), record.mileage.ifNullDash(), record.receiveTime.ifBlank { "--" })
+        }
     }
 
     private fun showHistoryFilters() {
@@ -406,16 +433,62 @@ class MainActivity : Activity() {
 
     private fun mapPage() {
         heading("地图")
-        card("设备实时位置") {
-            val map = TextView(context).apply {
-                text = "地图显示区域\n\n纬度：${latestAlert?.latitude.ifNullDash()}\n经度：${latestAlert?.longitude.ifNullDash()}"
-                gravity = Gravity.CENTER; textSize = 14f; setTextColor(muted)
-                setBackgroundColor(Color.rgb(10, 22, 35)); setPadding(dp(8), dp(55), dp(8), dp(55))
+        card("地图来源") {
+            val choices = listOf("OpenRailwayMap", "OpenStreetMap", "小破球铁路干线地图")
+            val spinner = Spinner(context)
+            spinner.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, choices)
+            spinner.setSelection(choices.indexOf(mapSource).coerceAtLeast(0))
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val next = choices[position]
+                    if (next != mapSource) { mapSource = next; getSharedPreferences("lbj_settings", MODE_PRIVATE).edit().putString("map_source", mapSource).apply(); loadSelectedMap() }
+                }
             }
-            addView(map, LinearLayout.LayoutParams(-1, dp(250)))
-            text(this, "纬度：${latestAlert?.latitude.ifNullDash()}", 13f, Color.WHITE)
-            text(this, "经度：${latestAlert?.longitude.ifNullDash()}", 13f, Color.WHITE)
+            addView(spinner, LinearLayout.LayoutParams(-1, dp(44)))
         }
+        card("设备实时位置") {
+            val web = WebView(context)
+            web.settings.javaScriptEnabled = true
+            web.settings.domStorageEnabled = true
+            web.webViewClient = WebViewClient()
+            mapWebView = web
+            addView(web, LinearLayout.LayoutParams(-1, dp(300)))
+            text(this, "纬度：" + (validLatitude()?.toString() ?: "--") + "    经度：" + (validLongitude()?.toString() ?: "--"), 13f, Color.WHITE)
+        }
+        loadSelectedMap()
+    }
+
+    private fun validLatitude(): Double? = latestAlert?.latitude?.toDoubleOrNull()?.takeIf { it >= -90.0 && it <= 90.0 }
+    private fun validLongitude(): Double? = latestAlert?.longitude?.toDoubleOrNull()?.takeIf { it >= -180.0 && it <= 180.0 }
+
+    private fun loadSelectedMap() {
+        val web = mapWebView ?: return
+        if (mapSource == "小破球铁路干线地图") { web.loadUrl("https://journey.china-emu.cn/RailRoads/Mainlines/"); return }
+        web.loadUrl("file:///android_asset/map.html")
+        web.postDelayed({
+            val layer = if (mapSource == "OpenRailwayMap") "rail" else "osm"
+            web.evaluateJavascript("setMapSource(\u0027" + layer + "\u0027);", null)
+            val lat = validLatitude(); val lon = validLongitude()
+            if (lat != null && lon != null) web.evaluateJavascript("setTrainPosition(" + lat + "," + lon + ");", null)
+        }, 1000)
+    }
+
+    private fun loadHistory() {
+        val raw = getSharedPreferences("lbj_history", MODE_PRIVATE).getString("records", "[]") ?: "[]"
+        val array = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        for (i in 0 until array.length()) {
+            val o = array.optJSONObject(i) ?: continue
+            historyRecords.add(LbjDecodedRecord(receiveTime=o.optString("time"), direction=o.optString("direction"), trainNumber=o.optString("train"), trainType=o.optString("type"), leadingLocomotive=o.optString("loco"), locomotiveRegNumber=o.optString("reg"), speed=o.optString("speed"), line=o.optString("line"), mileage=o.optString("mileage"), latitude=o.optString("lat"), longitude=o.optString("lon"), signalStrength=o.optString("signal"), batteryVoltage=o.optString("battery"), rawBlock=o.optString("raw")))
+        }
+    }
+
+    private fun saveHistory(record: LbjDecodedRecord) {
+        historyRecords.add(record)
+        while (historyRecords.size > 500) historyRecords.removeAt(0)
+        val array = JSONArray()
+        historyRecords.forEach { r -> array.put(JSONObject().put("time",r.receiveTime).put("direction",r.direction).put("train",r.trainNumber).put("type",r.trainType).put("loco",r.leadingLocomotive).put("reg",r.locomotiveRegNumber).put("speed",r.speed).put("line",r.line).put("mileage",r.mileage).put("lat",r.latitude).put("lon",r.longitude).put("signal",r.signalStrength).put("battery",r.batteryVoltage).put("raw",r.rawBlock)) }
+        getSharedPreferences("lbj_history", MODE_PRIVATE).edit().putString("records", array.toString()).apply()
     }
 
     private fun connectionPage() {
@@ -633,10 +706,11 @@ class MainActivity : Activity() {
                 "正在接收数据 · ${receiveBuffer.length} 字符"
             }
             if (decodedRecords.isNotEmpty()) {
+                decodedRecords.forEach { record -> saveHistory(record); postWarningNotification(record); if (speechEnabled) tts?.speak(alertText(record), TextToSpeech.QUEUE_ADD, null, "lbj_alert") }
                 latestAlert = decodedRecords.last()
                 status.text = "${latestAlert?.signalStrength.ifNullDash()} dBm   ▰ ${latestAlert?.batteryVoltage.ifNullDash()}"
-                decodedRecords.forEach { record -> postWarningNotification(record); if (speechEnabled) tts?.speak(alertText(record), android.speech.tts.TextToSpeech.QUEUE_ADD, null, "lbj_alert") }
-                if (currentPage == 0) showPage(0)
+                if (currentPage == 0 || currentPage == 1) showPage(currentPage)
+                if (currentPage == 2) { val lat = validLatitude(); val lon = validLongitude(); if (lat != null && lon != null) mapWebView?.evaluateJavascript("setTrainPosition(" + lat + "," + lon + ");", null) }
             }
             if (currentPage == 3) showPage(3)
         }
