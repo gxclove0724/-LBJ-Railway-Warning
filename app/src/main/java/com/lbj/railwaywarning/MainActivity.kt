@@ -526,6 +526,7 @@ class MainActivity : Activity() {
 
     private fun startTcp(host: String, port: Int) {
         stopTcp()
+        decoder.reset()
         receiveSummary = "正在连接 $host:$port"
         showPage(3)
         Thread {
@@ -572,6 +573,7 @@ class MainActivity : Activity() {
 
     private fun openUsbDevice(device: UsbDevice) {
         try {
+            decoder.reset()
             val manager = getSystemService(Context.USB_SERVICE) as UsbManager
             val driver = UsbSerialProber.getDefaultProber().probeDevice(device) ?: throw IOException("未找到 USB 串口驱动")
             val connection = manager.openDevice(device) ?: throw IOException("无法打开 USB 设备")
