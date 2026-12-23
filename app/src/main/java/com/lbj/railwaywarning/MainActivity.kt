@@ -393,16 +393,20 @@ class MainActivity : Activity() {
         heading("连接")
         card("USB 串口") {
             text(this, "通过 USB OTG 连接 ESP32 设备", 13f, muted)
-            text(this, "连接状态：" + if (usbConnected) "已连接（界面状态）" else "未连接", 13f, Color.WHITE)
-            val button = Button(context).apply { text = "打开 USB 串口配置"; setOnClickListener { showUsbDialog() } }
-            addView(button)
+            text(this, "连接状态：" + if (usbConnected) "已连接" else "未连接", 13f, Color.WHITE)
+            addView(Button(context).apply { text = "打开 USB 串口配置"; setOnClickListener { showUsbDialog() } })
+            if (usbConnected) addView(Button(context).apply { text = "断开 USB"; setOnClickListener { stopUsb(); showPage(3) } })
         }
         card("Wi-Fi 网络") {
-            text(this, "通过 Wi-Fi 局域网连接 ESP32", 13f, muted)
+            text(this, "通过 Wi-Fi 局域网 TCP 连接 ESP32", 13f, muted)
             text(this, "目标地址：${if (wifiIp.isBlank()) "未设置" else wifiIp + ":" + wifiPort}", 13f, Color.WHITE)
-            text(this, "连接状态：" + if (wifiConnected) "已连接（界面状态）" else "未连接", 13f, Color.WHITE)
-            val button = Button(context).apply { text = "打开 Wi-Fi 配置"; setOnClickListener { showWifiDialog() } }
-            addView(button)
+            text(this, "连接状态：" + if (wifiConnected) "已连接" else "未连接", 13f, Color.WHITE)
+            addView(Button(context).apply { text = "打开 Wi-Fi 配置"; setOnClickListener { showWifiDialog() } })
+            if (wifiConnected) addView(Button(context).apply { text = "断开 Wi-Fi"; setOnClickListener { stopTcp(); showPage(3) } })
+        }
+        card("接收状态") {
+            text(this, receiveSummary, 13f, Color.WHITE)
+            text(this, receiveBuffer.toString().ifBlank { "暂无接收数据" }, 12f, muted)
         }
     }
 
@@ -436,7 +440,7 @@ class MainActivity : Activity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                wifiConnected = false
+                stopTcp()
                 dialog.dismiss()
                 showPage(3)
             }
@@ -448,10 +452,8 @@ class MainActivity : Activity() {
                 } else {
                     wifiIp = address
                     wifiPort = p.toString()
-                    wifiConnected = false
                     dialog.dismiss()
-                    showPage(3)
-                    Toast.makeText(this, "配置已保存；真实 Wi-Fi Socket 通信尚未接入", Toast.LENGTH_LONG).show()
+                    startTcp(address, p)
                 }
             }
         }
@@ -460,8 +462,9 @@ class MainActivity : Activity() {
 
     private fun showUsbDialog() {
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
-        val devices = manager.deviceList.values.toList()
-        val names = if (devices.isEmpty()) listOf("未检测到 USB 串口设备") else
+        val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(manager)
+        val devices = drivers.map { it.device }
+        val names = if (devices.isEmpty()) listOf("未检测到受支持的 USB 串口") else
             devices.map { "USB 设备：VID ${it.vendorId} / PID ${it.productId}" }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -486,7 +489,7 @@ class MainActivity : Activity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                usbConnected = false
+                stopUsb()
                 dialog.dismiss()
                 showPage(3)
             }
@@ -496,10 +499,9 @@ class MainActivity : Activity() {
                 if (devices.isEmpty()) {
                     Toast.makeText(this, "请先通过 OTG 连接 USB 串口设备", Toast.LENGTH_LONG).show()
                 } else {
-                    usbConnected = false
+                    val device = devices[deviceSpinner.selectedItemPosition.coerceIn(0, devices.lastIndex)]
                     dialog.dismiss()
-                    showPage(3)
-                    Toast.makeText(this, "设备和波特率配置已保存；真实串口通信尚未接入", Toast.LENGTH_LONG).show()
+                    requestUsbPermission(device)
                 }
             }
         }
