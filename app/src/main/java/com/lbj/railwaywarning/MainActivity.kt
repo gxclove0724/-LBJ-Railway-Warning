@@ -8,6 +8,7 @@ import android.text.InputType
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.animation.DecelerateInterpolator
@@ -105,17 +106,32 @@ class MainActivity : Activity() {
         body.addView(box, lp)
     }
 
+    private fun dataBox(label: String, value: String, valueSize: Float = 15f): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(5), dp(8), dp(7))
+            background = GradientDrawable().apply {
+                setColor(panel2)
+                setStroke(dp(1), Color.rgb(54, 79, 108))
+                cornerRadius = dp(7).toFloat()
+            }
+        }
+        text(box, label, 11f, muted, false, 2)
+        text(box, value, valueSize, Color.WHITE, true, 2)
+        return box
+    }
+
     private fun pairRow(parent: LinearLayout, leftLabel: String, leftValue: String,
                         rightLabel: String, rightValue: String) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        text(left, leftLabel, 11f, muted, false, 8)
-        text(left, leftValue, 15f, Color.WHITE, true, 8)
-        text(right, rightLabel, 11f, muted, false, 8)
-        text(right, rightValue, 15f, Color.WHITE, true, 8)
-        row.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
+        val left = dataBox(leftLabel, leftValue)
+        val right = dataBox(rightLabel, rightValue)
+        row.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            rightMargin = dp(5); bottomMargin = dp(7)
+        })
+        row.addView(right, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            leftMargin = dp(5); bottomMargin = dp(7)
+        })
         parent.addView(row)
     }
 
@@ -161,6 +177,11 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(7), dp(8), dp(7))
+                background = GradientDrawable().apply {
+                    setColor(panel2)
+                    setStroke(dp(1), Color.rgb(54, 79, 108))
+                    cornerRadius = dp(7).toFloat()
+                }
             }
             train.addView(TextView(context).apply {
                 text = "--"; textSize = 25f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
@@ -168,7 +189,7 @@ class MainActivity : Activity() {
             train.addView(TextView(context).apply {
                 text = "   车次类型：--"; textSize = 12f; setTextColor(muted)
             })
-            addView(train)
+            addView(train, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
         }
         card("机车信息") {
             pairRow(this, "本务机车", "--", "机车注册号", "--")
