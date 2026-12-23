@@ -588,7 +588,7 @@ class MainActivity : Activity() {
                 try {
                     while (usbConnected && usbPort === port) {
                         val count = port.read(buffer, 1000)
-                        if (count > 0) appendReceived(String(buffer, 0, count, Charsets.UTF_8))
+                        if (count > 0) appendReceivedBytes(buffer.copyOf(count))
                     }
                 } catch (e: Exception) {
                     runOnUiThread { usbConnected = false; receiveSummary = "USB 接收异常：${e.message ?: "设备断开"}"; if (currentPage == 3) showPage(3) }
