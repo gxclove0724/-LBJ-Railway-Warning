@@ -20,6 +20,9 @@ import java.net.Socket
 import java.io.IOException
 import android.app.AlertDialog
 import android.content.Context
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.hardware.usb.UsbManager
 import android.text.InputType
 import android.os.Bundle
@@ -67,6 +70,9 @@ class MainActivity : Activity() {
     private val historyRecords = mutableListOf<LbjDecodedRecord>()
     private var mapSource = "OpenRailwayMap"
     private var mapWebView: WebView? = null
+    private var warningMapWebView: WebView? = null
+    private var userLocation: Location? = null
+    private var locationListener: LocationListener? = null
     private var permissionReceiverRegistered = false
     private val usbPermissionAction = "com.lbj.railwaywarning.USB_PERMISSION"
     private val usbPermissionReceiver = object : BroadcastReceiver() {
@@ -147,6 +153,9 @@ class MainActivity : Activity() {
         tts?.shutdown()
         mapWebView?.destroy()
         mapWebView = null
+        warningMapWebView?.destroy()
+        warningMapWebView = null
+        stopUserLocationUpdates()
 
         stopTcp()
         stopUsb()
@@ -270,13 +279,19 @@ class MainActivity : Activity() {
         card("机车信息") {
             pairRow(this, "本务机车", latestAlert?.leadingLocomotive.ifNullDash(), "机车注册号", latestAlert?.locomotiveRegNumber.ifNullDash())
         }
-        card("实时位置") {
-            val map = TextView(context).apply {
-                text = "地图区域\n\n纬度：${latestAlert?.latitude.ifNullDash()}\n经度：${latestAlert?.longitude.ifNullDash()}"; gravity = Gravity.CENTER
-                textSize = 14f; setTextColor(muted); setBackgroundColor(Color.rgb(10, 22, 35))
-                setPadding(dp(8), dp(28), dp(8), dp(28))
+        card("实时地图") {
+            val web = WebView(context)
+            web.settings.javaScriptEnabled = true
+            web.settings.domStorageEnabled = true
+            web.webViewClient = WebViewClient()
+            warningMapWebView = web
+            addView(web, LinearLayout.LayoutParams(-1, dp(220)))
+            loadRealtimeMap(web)
+            val coords = TextView(context).apply {
+                text = "纬度：${validLatitude()?.toString() ?: "--"}    经度：${validLongitude()?.toString() ?: "--"}"
+                textSize = 12f; setTextColor(muted); setPadding(dp(4), dp(5), dp(4), 0)
             }
-            addView(map, LinearLayout.LayoutParams(-1, dp(170)))
+            addView(coords)
         }
         text(body, if (latestAlert == null) "等待 ESP32 设备数据" else "最近解析：${latestAlert?.receiveTime}", 12f, muted, false, 3)
     }
@@ -294,6 +309,22 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val clearButton = Button(this).apply {
+            text = "清空"; textSize = 12f; minWidth = 0
+            setPadding(dp(7), 0, dp(7), 0)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("清空历史记录")
+                    .setMessage("确定删除全部历史记录吗？删除后无法恢复。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("删除") { _, _ ->
+                        historyRecords.clear()
+                        getSharedPreferences("lbj_history", MODE_PRIVATE).edit().putString("records", "[]").apply()
+                        showPage(1)
+                        Toast.makeText(this@MainActivity, "历史记录已清空", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }
+        }
         val exportButton = Button(this).apply {
             text = "导出"; textSize = 12f; minWidth = 0
             setPadding(dp(8), 0, dp(8), 0)
@@ -306,8 +337,9 @@ class MainActivity : Activity() {
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { showHistoryFilters() }
         }
-        actions.addView(exportButton)
-        actions.addView(filterButton, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(5) })
+        actions.addView(clearButton)
+        actions.addView(exportButton, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+        actions.addView(filterButton, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(actions)
         body.addView(top, LinearLayout.LayoutParams(-1, -2))
@@ -453,7 +485,11 @@ class MainActivity : Activity() {
             web.webViewClient = WebViewClient()
             mapWebView = web
             addView(web, LinearLayout.LayoutParams(-1, dp(300)))
-            text(this, "纬度：" + (validLatitude()?.toString() ?: "--") + "    经度：" + (validLongitude()?.toString() ?: "--"), 13f, Color.WHITE)
+            addView(Button(context).apply {
+                text = "定位到我"
+                setOnClickListener { requestUserLocation() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+            text(this, "设备纬度：" + (validLatitude()?.toString() ?: "--") + "    经度：" + (validLongitude()?.toString() ?: "--"), 13f, Color.WHITE)
         }
         loadSelectedMap()
     }
@@ -463,14 +499,69 @@ class MainActivity : Activity() {
 
     private fun loadSelectedMap() {
         val web = mapWebView ?: return
-        if (mapSource == "小破球铁路干线地图") { web.loadUrl("https://journey.china-emu.cn/RailRoads/Mainlines/"); return }
+        if (mapSource == "小破球铁路干线地图") {
+            web.loadUrl("https://journey.china-emu.cn/RailRoads/Mainlines/")
+            return
+        }
+        loadRealtimeMap(web)
+    }
+
+    private fun loadRealtimeMap(web: WebView) {
         web.loadUrl("file:///android_asset/map.html")
         web.postDelayed({
             val layer = if (mapSource == "OpenRailwayMap") "rail" else "osm"
-            web.evaluateJavascript("setMapSource(\u0027" + layer + "\u0027);", null)
+            web.evaluateJavascript("setMapSource('" + layer + "');", null)
             val lat = validLatitude(); val lon = validLongitude()
             if (lat != null && lon != null) web.evaluateJavascript("setTrainPosition(" + lat + "," + lon + ");", null)
-        }, 1000)
+            userLocation?.let { loc -> web.evaluateJavascript("setUserPosition(" + loc.latitude + "," + loc.longitude + ");", null) }
+        }, 1200)
+    }
+
+    private fun requestUserLocation() {
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 3102)
+            return
+        }
+        try {
+            val manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = manager.getProviders(true)
+            val last = providers.mapNotNull { provider ->
+                try { manager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+            }.maxByOrNull { it.time }
+            if (last != null) updateUserLocation(last)
+            stopUserLocationUpdates()
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) { updateUserLocation(location) }
+            }
+            locationListener = listener
+            providers.forEach { provider ->
+                try { manager.requestLocationUpdates(provider, 3000L, 5f, listener, mainLooper) } catch (_: Exception) {}
+            }
+            if (last == null) Toast.makeText(this, "正在获取手机定位…", Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, "没有定位权限，请在系统设置中允许定位", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun updateUserLocation(location: Location) {
+        userLocation = location
+        val script = "setUserPosition(" + location.latitude + "," + location.longitude + ");"
+        mapWebView?.evaluateJavascript(script, null)
+        warningMapWebView?.evaluateJavascript(script, null)
+    }
+
+    private fun stopUserLocationUpdates() {
+        val listener = locationListener ?: return
+        try { (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(listener) } catch (_: Exception) {}
+        locationListener = null
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 3102 && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) requestUserLocation()
+        else if (requestCode == 3102) Toast.makeText(this, "未授予定位权限", Toast.LENGTH_SHORT).show()
     }
 
     private fun loadHistory() {
@@ -709,7 +800,12 @@ class MainActivity : Activity() {
                 latestAlert = decodedRecords.last()
                 status.text = "${latestAlert?.signalStrength.ifNullDash()} dBm   ▰ ${latestAlert?.batteryVoltage.ifNullDash()}"
                 if (currentPage == 0 || currentPage == 1) showPage(currentPage)
-                if (currentPage == 2) { val lat = validLatitude(); val lon = validLongitude(); if (lat != null && lon != null) mapWebView?.evaluateJavascript("setTrainPosition(" + lat + "," + lon + ");", null) }
+                val lat = validLatitude(); val lon = validLongitude()
+                if (lat != null && lon != null) {
+                    val script = "setTrainPosition(" + lat + "," + lon + ");"
+                    mapWebView?.evaluateJavascript(script, null)
+                    warningMapWebView?.evaluateJavascript(script, null)
+                }
             }
             if (currentPage == 3) showPage(3)
         }
