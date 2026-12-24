@@ -67,6 +67,8 @@ class MainActivity : Activity() {
     private var speechEnabled = false
     private val speechFields = linkedSetOf("车次", "运行方向", "线路", "速度")
     private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
     private val historyRecords = mutableListOf<LbjDecodedRecord>()
     private var filterDirection = "全部"
     private var filterLine = ""
@@ -148,7 +150,14 @@ class MainActivity : Activity() {
         speechFields.addAll(prefs.getStringSet("speech_fields", setOf("车次", "运行方向", "线路", "速度")) ?: emptySet())
         mapSource = prefs.getString("map_source", "OpenRailwayMap") ?: "OpenRailwayMap"
         loadHistory()
-        tts = TextToSpeech(this) { code -> if (code == TextToSpeech.SUCCESS) tts?.language = Locale.CHINA }
+        tts = TextToSpeech(this) { code -> runOnUiThread {
+            ttsReady = code == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                tts?.language = Locale.CHINA
+                pendingSpeech?.let { if (speechEnabled) tts?.speak(it, TextToSpeech.QUEUE_FLUSH, null, "lbj_alert") }
+                pendingSpeech = null
+            }
+        } }
         showPage(0)
     }
 
@@ -574,6 +583,15 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 3101) {
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            if (!granted) {
+                notificationEnabled = false
+                getSharedPreferences("lbj_settings", MODE_PRIVATE).edit().putBoolean("notification_enabled", false).apply()
+                Toast.makeText(this, "通知权限未授予，请在系统设置中开启", Toast.LENGTH_LONG).show()
+            }
+            if (currentPage == 4) showPage(4)
+        }
         if (requestCode == 3102 && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) requestUserLocation()
         else if (requestCode == 3102) Toast.makeText(this, "未授予定位权限", Toast.LENGTH_SHORT).show()
     }
@@ -812,7 +830,7 @@ class MainActivity : Activity() {
                 "正在接收数据 · ${receiveBuffer.length} 字符"
             }
             if (decodedRecords.isNotEmpty()) {
-                decodedRecords.forEach { record -> saveHistory(record); postWarningNotification(record); if (speechEnabled) tts?.speak(alertText(record), TextToSpeech.QUEUE_ADD, null, "lbj_alert") }
+                decodedRecords.forEach { record -> saveHistory(record); postWarningNotification(record); if (speechEnabled) { val msg = alertText(record); if (ttsReady) tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "lbj_alert") else pendingSpeech = msg } }
                 latestAlert = decodedRecords.last()
                 status.text = "${latestAlert?.signalStrength.ifNullDash()} dBm   ▰ ${latestAlert?.batteryVoltage.ifNullDash()}"
                 if (currentPage == 0 || currentPage == 1) showPage(currentPage)
