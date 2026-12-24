@@ -11,6 +11,6 @@ const rail=L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y
 let marker=null;let userMarker=null;
 function setMapSource(source){map.eachLayer(l=>{if(l!==marker&&l!==userMarker)map.removeLayer(l)});if(source==='rail'){osm.addTo(map);rail.addTo(map)}else{osm.addTo(map)}}
 function setUserPosition(lat,lon){if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat>90||lon < -180||lon>180)return;const p=[lat,lon];if(userMarker)userMarker.setLatLng(p);else userMarker=L.circleMarker(p,{radius:8,color:'#ffffff',weight:3,fillColor:'#22c55e',fillOpacity:1}).addTo(map).bindPopup('我的位置');map.setView(p,Math.max(map.getZoom(),13));}
-function setTrainPosition(lat,lon){if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat>90||lon < -180||lon>180)return; if(marker)marker.setLatLng([lat,lon]);else marker=L.marker([lat,lon]).addTo(map);map.setView([lat,lon],Math.max(map.getZoom(),13))}
+function setTrainPosition(lat,lon){if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat>90||lon < -180||lon>180)return; if(marker)marker.setLatLng([lat,lon]);else marker=L.circleMarker([lat,lon],{radius:9,color:'#ffffff',weight:3,fillColor:'#258bff',fillOpacity:1}).addTo(map).bindPopup('车辆位置');map.setView([lat,lon],Math.max(map.getZoom(),13))}
 setMapSource('rail');
 </script></body></html>
