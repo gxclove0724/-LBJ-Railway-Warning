@@ -68,6 +68,10 @@ class MainActivity : Activity() {
     private val speechFields = linkedSetOf("车次", "运行方向", "线路", "速度")
     private var tts: TextToSpeech? = null
     private val historyRecords = mutableListOf<LbjDecodedRecord>()
+    private var filterDirection = "全部"
+    private var filterLine = ""
+    private var filterLoco = ""
+    private var filterType = ""
     private var mapSource = "OpenRailwayMap"
     private var mapWebView: WebView? = null
     private var warningMapWebView: WebView? = null
@@ -202,7 +206,7 @@ class MainActivity : Activity() {
             }
         }
         text(box, label, 11f, muted, false, 2)
-        text(box, value, valueSize, Color.WHITE, true, 2)
+        text(box, value, valueSize, if (label == "当前速度") blue else Color.WHITE, true, 2)
         return box
     }
 
@@ -283,7 +287,16 @@ class MainActivity : Activity() {
             val web = WebView(context)
             web.settings.javaScriptEnabled = true
             web.settings.domStorageEnabled = true
-            web.webViewClient = WebViewClient()
+            web.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (url?.startsWith("file:///android_asset/map.html") == true) {
+                        val layer = if (mapSource == "OpenRailwayMap") "rail" else "osm"
+                        view.evaluateJavascript("setMapSource('$layer');", null)
+                        val lat = validLatitude(); val lon = validLongitude()
+                        if (lat != null && lon != null) view.evaluateJavascript("setTrainPosition($lat,$lon);", null)
+                    }
+                }
+            }
             warningMapWebView = web
             addView(web, LinearLayout.LayoutParams(-1, dp(220)))
             loadRealtimeMap(web)
@@ -310,7 +323,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val clearButton = Button(this).apply {
-            text = "清空"; textSize = 12f; minWidth = 0
+            text = "清空"; textSize = 11f; minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
             setPadding(dp(7), 0, dp(7), 0)
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity)
@@ -333,7 +346,7 @@ class MainActivity : Activity() {
             }
         }
         val filterButton = Button(this).apply {
-            text = "筛选条件"; textSize = 12f; minWidth = 0
+            text = "筛选"; textSize = 12f; minWidth = 0
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { showHistoryFilters() }
         }
@@ -346,8 +359,10 @@ class MainActivity : Activity() {
         if (historyRecords.isEmpty()) {
             text(body, "暂无历史记录", 15f, Color.WHITE, true, 3)
             text(body, "设备接收到预警数据后，将自动保存到这里。", 12f, muted, false, 3)
-        } else historyRecords.asReversed().forEach { record ->
-            historyItem(record.direction.ifNullDash(), record.trainNumber.ifNullDash(), record.mileage.ifNullDash(), record.receiveTime.ifBlank { "--" })
+        } else historyRecords.asReversed().filter { r ->
+            (filterDirection == "全部" || r.direction.contains(filterDirection)) && r.line.contains(filterLine, true) && r.leadingLocomotive.contains(filterLoco, true) && r.trainType.contains(filterType, true)
+        }.also { if (it.isEmpty()) text(body, "没有符合筛选条件的记录", 14f, muted) }.forEach { record ->
+            historyItem(record)
         }
     }
 
@@ -359,10 +374,12 @@ class MainActivity : Activity() {
         text(content, "运行方向", 12f, muted, false, 3)
         val direction = Spinner(this)
         direction.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("全部", "上行", "下行"))
+        direction.setSelection(listOf("全部", "上行", "下行").indexOf(filterDirection).coerceAtLeast(0))
         content.addView(direction, LinearLayout.LayoutParams(-1, dp(44)))
         val lineName = historySearchInput("输入线路名称搜索")
         val locomotive = historySearchInput("输入本务机车搜索")
         val trainType = historySearchInput("输入车次类型搜索")
+        lineName.setText(filterLine); locomotive.setText(filterLoco); trainType.setText(filterType)
         addHistorySearchField(content, "线路名称", lineName)
         addHistorySearchField(content, "本务机车", locomotive)
         addHistorySearchField(content, "车次类型", trainType)
@@ -371,13 +388,10 @@ class MainActivity : Activity() {
             .setView(content)
             .setNegativeButton("取消", null)
             .setNeutralButton("重置") { _, _ ->
-                direction.setSelection(0)
-                lineName.setText("")
-                locomotive.setText("")
-                trainType.setText("")
+                filterDirection = "全部"; filterLine = ""; filterLoco = ""; filterType = ""; showPage(1)
             }
             .setPositiveButton("应用") { _, _ ->
-                Toast.makeText(this, "筛选条件已设置；当前暂无历史记录可筛选", Toast.LENGTH_SHORT).show()
+                filterDirection = direction.selectedItem.toString(); filterLine = lineName.text.toString().trim(); filterLoco = locomotive.text.toString().trim(); filterType = trainType.text.toString().trim(); showPage(1)
             }
             .show()
     }
@@ -411,7 +425,8 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
-    private fun historyItem(direction: String, train: String, km: String, time: String) {
+    private fun historyItem(record: LbjDecodedRecord) {
+        val direction = record.direction.ifNullDash(); val train = record.trainNumber.ifNullDash(); val km = record.mileage.ifNullDash(); val time = record.receiveTime
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(8), dp(9), dp(8))
             setBackgroundColor(panel)
@@ -430,14 +445,13 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             setPadding(dp(4), dp(8), dp(4), dp(2))
         }
-        text(details, "运行方向：$direction        线路信息：--", 13f, Color.WHITE)
-        text(details, "公里标：$km        当前速度：-- km/h", 13f, Color.WHITE)
-        text(details, "车次：$train        车次类型：--", 13f, Color.WHITE)
-        text(details, "本务机车：--        机车注册号：--", 13f, Color.WHITE)
-        text(details, "纬度：--        经度：--", 13f, Color.WHITE)
-        text(details, "信号强度：-- dBm        设备电量：--%", 13f, Color.WHITE)
-        text(details, "预警时间：$time", 13f, Color.WHITE)
-        text(details, "数据记录时间：$time", 13f, Color.WHITE)
+        text(details, "运行方向：$direction    线路：${record.line.ifNullDash()}", 13f)
+        text(details, "公里标：$km    速度：${record.speed.ifNullDash()} km/h", 13f)
+        text(details, "车次：$train    类型：${record.trainType.ifNullDash()}", 13f)
+        text(details, "本务机车：${record.leadingLocomotive.ifNullDash()}    注册号：${record.locomotiveRegNumber.ifNullDash()}", 13f)
+        text(details, "纬度：${record.latitude.ifNullDash()}    经度：${record.longitude.ifNullDash()}", 13f)
+        text(details, "信号：${record.signalStrength.ifNullDash()}    电量：${record.batteryVoltage.ifNullDash()}", 13f)
+        text(details, "记录时间：$time", 13f)
         box.addView(details)
         box.setOnClickListener {
             if (details.visibility == View.VISIBLE) {
@@ -486,8 +500,8 @@ class MainActivity : Activity() {
             mapWebView = web
             addView(web, LinearLayout.LayoutParams(-1, dp(300)))
             addView(Button(context).apply {
-                text = "定位到我"
-                setOnClickListener { requestUserLocation() }
+                text = "居中车辆"
+                setOnClickListener { val lat = validLatitude(); val lon = validLongitude(); if (lat != null && lon != null) web.evaluateJavascript("setTrainPosition($lat,$lon);", null) else Toast.makeText(this@MainActivity, "暂无有效车辆坐标", Toast.LENGTH_SHORT).show() }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
             text(this, "设备纬度：" + (validLatitude()?.toString() ?: "--") + "    经度：" + (validLongitude()?.toString() ?: "--"), 13f, Color.WHITE)
         }
@@ -513,7 +527,7 @@ class MainActivity : Activity() {
             web.evaluateJavascript("setMapSource('" + layer + "');", null)
             val lat = validLatitude(); val lon = validLongitude()
             if (lat != null && lon != null) web.evaluateJavascript("setTrainPosition(" + lat + "," + lon + ");", null)
-            userLocation?.let { loc -> web.evaluateJavascript("setUserPosition(" + loc.latitude + "," + loc.longitude + ");", null) }
+            
         }, 1200)
     }
 
@@ -736,7 +750,8 @@ class MainActivity : Activity() {
         try { tcpSocket?.close() } catch (_: Exception) {}
         tcpSocket = null
         wifiConnected = false
-        receiveSummary = "Wi-Fi 已断开"
+        receiveBuffer.clear()
+        receiveSummary = "未连接"
     }
 
     private fun requestUsbPermission(device: UsbDevice) {
@@ -781,7 +796,8 @@ class MainActivity : Activity() {
         try { usbConnection?.close() } catch (_: Exception) {}
         usbPort = null
         usbConnection = null
-        receiveSummary = "USB 已断开"
+        receiveBuffer.clear()
+        receiveSummary = "未连接"
     }
 
     private fun appendReceivedBytes(bytes: ByteArray) {
